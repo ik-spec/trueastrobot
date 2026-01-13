@@ -1,0 +1,270 @@
+
+import 
+os, re, logging
+from datetime import datetime
+from contextlib import suppress
+from aiogram import Bot, Dispatcher, Router, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.filters import CommandStart, Command
+from aiogram.types import Message, CallbackQuery, FSInputFile
+
+from .states import S
+from .store import uget, set_state           # <-- общее состояние
+from .keyboards import (
+    kb_languages, kb_consent, kb_mode, kb_zodiac, kb_birth_time,
+    kb_gender, kb_categories, kb_delivery_time, kb_tz_24, kb_premium, kb_main
+)
+from .astro_profile import build_cosmic_portrait
+from .i18n import T, TF
+
+logging.basicConfig(level=logging.INFO)
+router = Router()
+
+def _parse_date_any(s: str) -> str | None:
+    s = (s or "").strip()
+    for p in ("%d.%m.%Y","%Y-%m-%d","%d/%m/%Y","%m/%d/%Y"):
+        try: return datetime.strptime(s, p).strftime("%Y-%m-%d")
+        except Exception: pass
+    return None
+
+def _is_time_hhmm(s: str) -> bool:
+    return bool(re.fullmatch(r"\d{2}:\d{2}", s))
+
+@router.message(CommandStart())  # выключено — старт обрабатывает start_patch
+async def on_start_disabled(m: Message):
+    pass
+
+@router.message(Command("debug"))
+async def on_debug(m: Message):
+    await m.answer(str(uget(m.from_user.id)))
+
+# --- Шаг 1: язык (обрабатывается в start_patch), здесь оставим на всякий случай ---
+@router.callback_query(F.data.startswith("lang:"))
+async def cb_lang(cb: CallbackQuery):
+    uid = cb.from_user.id; lang = cb.data.split(":",1)[1]; u = uget(uid); u["language"]=lang
+    set_state(uid, S.ASK_BIRTH_NAME)
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    await cb.message.answer(T(lang, "ask_birth_name"))
+    await cb.answer()
+
+# --- Текстовые шаги ---
+@router.message(F.text)
+async def on_text(m: Message):
+    uid = m.from_user.id; u = uget(uid); st = u.get("state")
+    if st == S.ASK_BIRTH_NAME:
+        u["birth_name"] = (m.text or "").strip()
+        set_state(uid, S.ASK_CONSENT)
+        await m.answer(TF(u["language"], "saved_name", name=u.get("birth_name","")))
+        await m.answer(T(u["language"], "ask_consent"), reply_markup=kb_consent(u["language"]))
+        return
+    if st == S.ASK_BIRTH_DATE:
+        date = _parse_date_any(m.text or "")
+        if not date:
+            return await m.answer(T(u["language"], "enter_birth_date_format"))
+        u["birth_date"] = date
+        set_state(uid, S.ASK_BIRTH_TIME)
+        u["step_ver"] = u.get("step_ver",0)+1
+        return await m.answer(T(u["language"], "ask_birth_time"), reply_markup=kb_birth_time(u["language"], u["step_ver"]))
+    if st == S.ASK_BIRTH_TIME and u.get("await_exact_time"):
+        s = (m.text or "").strip()
+        if not _is_time_hhmm(s):
+            return await m.answer(T(u["language"], "enter_exact_time"))
+        u["birth_time_exact"]=s; u.pop("await_exact_time",None)
+        set_state(uid, S.ASK_BIRTH_CITY)
+        return await m.answer(T(u["language"], "ask_birth_city"))
+    if st == S.ASK_BIRTH_CITY:
+        u["birth_city"] = (m.text or "").strip()
+        set_state(uid, S.ASK_GENDER)
+        return await m.answer(T(u["language"], "ask_gender"), reply_markup=kb_gender(u["language"]))
+    if st == S.ASK_TIME_CUSTOM:
+        s = (m.text or "").strip()
+        if not _is_time_hhmm(s):
+            return await m.answer(T(u["language"], "enter_custom_time"))
+        u["delivery_time"]=s
+        set_state(uid, S.ASK_USER_TZ)
+        return await m.answer(T(u["language"], "ask_tz"), reply_markup=kb_tz_24(u["language"]))
+
+# --- Шаг 3: согласие ---
+@router.callback_query(F.data.startswith("consent:"))
+async def cb_consent(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_CONSENT:
+        return await cb.answer()
+    u["consent_personal"] = cb.data.endswith(":yes")
+    set_state(uid, S.ASK_MODE)
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    await cb.message.answer(T(u["language"], "ask_mode"), reply_markup=kb_mode(u["language"]))
+    await cb.answer()
+
+# --- Шаг 4: способ профиля ---
+@router.callback_query(F.data.startswith("mode:"))
+async def cb_mode(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_MODE:
+        return await cb.answer()
+    mode = cb.data.split(":",1)[1]; u["profile_mode"]=mode
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    if mode=="quick":
+        set_state(uid, S.ASK_SIGN)
+        await cb.message.answer(T(u["language"], "ask_sign"), reply_markup=kb_zodiac(u["language"]))
+    else:
+        set_state(uid, S.ASK_BIRTH_DATE)
+        await cb.message.answer(T(u["language"], "ask_birth_date"))
+    await cb.answer()
+
+# --- 4A: выбор знака ---
+@router.callback_query(F.data.startswith("sign:"))
+async def cb_sign(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_SIGN:
+        return await cb.answer()
+    u["zodiac_sign"] = cb.data.split(":",1)[1]
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    set_state(uid, S.ASK_GENDER)
+    from .keyboards import ZOD_NAMES, ZOD_CODES
+    try:
+        idx = ZOD_CODES.index(u.get("zodiac_sign",""))
+        sign_name = (ZOD_NAMES.get(u.get("language"), ZOD_NAMES["en"])[idx])
+    except Exception:
+        sign_name = u.get("zodiac_sign","")
+    await cb.message.answer(TF(u["language"], "saved_sign", name=u.get("birth_name",""), sign=sign_name))
+    await cb.message.answer(T(u["language"], "ask_gender"), reply_markup=kb_gender(u["language"]))
+    await cb.answer()
+
+# --- 4B: время рождения (корзины/точное) ---
+@router.callback_query(F.data.startswith("time:"))
+async def cb_time(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_BIRTH_TIME:
+        return await cb.answer()
+    parts = cb.data.split(":"); bucket = parts[1] if len(parts)>1 else "unknown"
+    if len(parts)>2:
+        try:
+            if int(parts[2]) != u.get("step_ver",-1):
+                return await cb.answer("Кнопка устарела")
+        except Exception:
+            pass
+    if bucket=="exact":
+        u["await_exact_time"]=True
+        with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+        return await cb.message.answer(T(u["language"], "enter_exact_time"))
+    u["birth_time_bucket"]=bucket
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    set_state(uid, S.ASK_BIRTH_CITY)
+    label = {"morning":"06:00–11:59","day":"12:00–17:59","evening":"18:00–22:59","night":"23:00–05:59","unknown":"~"} .get(bucket, "~")
+    await cb.message.answer(TF(u["language"], "saved_birth_time", name=u.get("birth_name",""), time=label))
+    await cb.message.answer(T(u["language"], "ask_birth_city"))
+    await cb.answer()
+
+# --- 4B: гендер ---
+@router.callback_query(F.data.startswith("gender:"))
+async def cb_gender(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_GENDER:
+        return await cb.answer()
+    u["gender"]=cb.data.split(":",1)[1]
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    set_state(uid, S.ASK_TIMEPREF)
+    await cb.message.answer(TF(u["language"], "saved_gender", name=u.get("birth_name","")))
+    await cb.message.answer(T(u["language"], "ask_time_pref"), reply_markup=kb_delivery_time(u["language"]))
+    await cb.answer()
+
+# --- Шаг 5: время рассылки ---
+@router.callback_query(F.data.startswith("timepref:"))
+async def cb_timepref(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_TIMEPREF:
+        return await cb.answer()
+    pref = cb.data.split(":",1)[1]
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    if pref=="custom":
+        set_state(uid, S.ASK_TIME_CUSTOM)
+        return await cb.message.answer(T(u["language"], "enter_custom_time"))
+    fixed = {"morning":"07:30","day":"09:00","evening":"20:00"}[pref]
+    u["delivery_time"]=fixed
+    set_state(uid, S.ASK_USER_TZ)
+    await cb.message.answer(T(u["language"], "ask_tz"), reply_markup=kb_tz_24(u["language"]))
+    await cb.answer()
+
+# --- 5.1: часовой пояс ---
+@router.callback_query(F.data.startswith("tz:"))
+async def cb_tz(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_USER_TZ:
+        return await cb.answer()
+    u["user_tz"]=cb.data.split(":",1)[1]
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    set_state(uid, S.ASK_CATEGORIES); u["categories"]=set()
+    await cb.message.answer(TF(u["language"], "saved_tz", name=u.get("birth_name","")))
+    await cb.message.answer(T(u["language"], "ask_categories"), reply_markup=kb_categories(u["language"], u["categories"]))
+    await cb.answer()
+
+# --- Шаг 6: категории ---
+@router.callback_query(F.data.startswith("cat:"))
+async def cb_cat(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_CATEGORIES:
+        return await cb.answer()
+    _, action, code = (cb.data.split(":")+["",""])[:3]
+    if action=="toggle" and code:
+        if code in u["categories"]: u["categories"].remove(code)
+        else: u["categories"].add(code)
+        return await cb.message.edit_reply_markup(reply_markup=kb_categories(u["language"], u["categories"]))
+    if action=="all":
+        u["categories"]={"gen","love","work","advice"}
+        return await cb.message.edit_reply_markup(reply_markup=kb_categories(u["language"], u["categories"]))
+    if action=="done":
+        with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+        set_state(uid, S.ASK_PREMIUM)
+        await cb.message.answer(TF(u["language"], "saved_categories", name=u.get("birth_name","")))
+        await cb.message.answer(T(u["language"], "ask_premium"), reply_markup=kb_premium(u["language"]))
+        return await cb.answer("Сохранено")
+    await cb.answer()
+
+# --- Шаг 8: премиум ---
+@router.callback_query(F.data.startswith("premium:"))
+async def cb_premium(cb: CallbackQuery):
+    uid = cb.from_user.id; u = uget(uid)
+    if u.get("state") != S.ASK_PREMIUM:
+        return await cb.answer()
+    u["premium_interest"]=cb.data.endswith(":yes")
+    with suppress(Exception): await cb.message.edit_reply_markup(reply_markup=None)
+    set_state(uid, S.FINISHED)
+    await cb.message.answer(T(u["language"], "final_connected"))
+    try:
+        await cb.message.answer_video(FSInputFile("assets/portrait.mp4"))
+    except Exception as e:
+        print("portrait.mp4 send error:", e)
+    await cb.message.answer(build_cosmic_portrait(u), reply_markup=kb_main(u["language"]))
+    await cb.answer()
+
+# --- Меню (заглушки) ---
+@router.callback_query(F.data.startswith("main:"))
+async def cb_main_actions(cb: CallbackQuery):
+    action = cb.data.split(":",1)[1]
+    texts = {
+        "today": "🔮 Today horoscope — TBD",
+        "week":  "📅 Weekly horoscope — TBD",
+        "month": "🗓 Monthly horoscope — TBD",
+        "compat":"⭐ Compatibility — TBD",
+        "settings":"⚙ Settings — TBD",
+        "premium":"👑 Premium — TBD",
+    }
+    await cb.answer(); await cb.message.answer(texts.get(action,"…"))
+
+async def main():
+    token = os.getenv("BOT_TOKEN")
+    if not token: raise RuntimeError("Set BOT_TOKEN env var")
+    bot = Bot(token=token, default=DefaultBotProperties(parse_mode=None))
+    dp = Dispatcher()
+
+    # Подключаем start_patch здесь (после создания dp, до основного роутера),
+    # чтобы избежать циклических импортов на уровне модуля.
+    from .start_patch import router as start_patch_router
+    dp.include_router(start_patch_router)
+    dp.include_router(router)
+
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    import asyncio; asyncio.run(main())

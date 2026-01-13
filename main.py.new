@@ -1,0 +1,31 @@
+
+import os
+import asyncio
+import logging
+from aiogram import Bot, Dispatcher
+from aiogram.enums import ParseMode
+from aiogram.client.default import DefaultBotProperties
+
+
+from app.handlers.horoscope_today import router as horoscope_router
+
+async def main():
+    token = os.getenv("BOT_TOKEN")
+    if not token:
+        raise RuntimeError("Set BOT_TOKEN env var")
+
+    logging.basicConfig(level=logging.INFO)
+    bot = Bot(token=token, default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN))
+    dp = Dispatcher()
+
+    # подключаем хендлер "гороскоп на сегодня"
+    dp.include_router(horoscope_router)
+
+    # на всякий случай убираем вебхук — работаем в polling
+    await bot.delete_webhook(drop_pending_updates=True)
+
+    # запускаем бота
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())

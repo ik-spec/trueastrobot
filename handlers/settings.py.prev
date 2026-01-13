@@ -1,0 +1,344 @@
+from __future__ import annotations
+from aiogram import Router, F, types
+
+# --- store imports (safe) ---
+try:
+    from app.store import store, update as store_update
+except Exception:  # fallback if module layout differs
+    try:
+        from app.db import store  # optional legacy
+        async def store_update(*args, **kwargs): return None
+    except Exception:
+        store = None
+        async def store_update(*args, **kwargs): return None
+
+async def _get_store(uid: int):
+    try:
+        if store:
+            return await _get_store(uid)
+    except Exception:
+        pass
+    return {"id": uid, "lang": "en"}
+# --- end store block ---
+
+from aiogram.filters import Command
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+from app.i18n import t, cat_title
+from aiogram.fsm.context import FSMContext
+# --- robust store import (single) ---
+try:
+    from app.services.settings_store import store as __store
+except Exception:
+    __store = None
+try:
+    from app.store import store as __legacy_store  # if defined
+except Exception:
+    __legacy_store = None
+
+def store_update(**kwargs):
+    for _cand in (__store, __legacy_store):
+        if _cand is not None and hasattr(_cand, "update"):
+            try:
+                return _cand.update(**kwargs)
+            except Exception:
+                return None
+    return None
+# --- end robust store import ---
+
+router = Router(name="settings_router")
+
+def _L(s): return ((s or {}).get("lang") or "en").lower()
+def _cats(s):
+    v = (s or {}).get("cats") or (s or {}).get("categories") or []
+    return list(v) if isinstance(v, (list, tuple)) else []
+def _cat(lang, key):
+    try: return cat_title(key, lang)
+    except: return key
+def _bool(v): return "✅" if v else "❌"
+
+def root_text(s:dict)->str:
+    lang=_L(s)
+    name=s.get("name") or "—"
+    bdate=s.get("birth_date") or "—"
+    btime=s.get("birth_time") or "—"
+    bplace=s.get("birth_place") or "—"
+    time=s.get("delivery_time") or "—"
+    freq=(s.get("delivery_freq") or s.get("frequency") or "—")
+    if freq in ("daily","events","ondemand","on_demand"):
+        freq = {"daily":t("freq.daily",lang),"events":t("freq.events",lang),"ondemand":t("freq.ondemand",lang),"on_demand":t("freq.ondemand",lang)}[freq]
+    tz=s.get("tz") or "—"
+    topics=", ".join(_cat(lang,k) for k in _cats(s)) or "—"
+    lines=[
+        t("settings.title",lang),
+        "──────────",
+        t("profile.title",lang),
+        f"• {t('profile.name',lang)}: {name}",
+        f"• {t('profile.birth_date',lang)}: {bdate}",
+        f"• {t('profile.birth_time',lang)}: {btime}",
+        f"• {t('profile.birth_place',lang)}: {bplace}",
+        "",
+        t("delivery.title",lang),
+        f"• {t('delivery.time',lang)}: {time}",
+        f"• {t('delivery.freq',lang)}: {freq}",
+        f"• {t('delivery.tz',lang)}: {tz}",
+        "",
+        t("topics.title",lang),
+        f"• {topics}",
+        "",
+        t("notifs.title",lang),
+        f"• {t('notifs.daily',lang)}: {_bool(s.get('notify_daily'))}",
+        f"• {t('notifs.events',lang)}: {_bool(s.get('notify_events'))}",
+    ]
+    return "\n".join(lines)
+
+def kb_settings_root(lang, s=None):
+    kb=InlineKeyboardBuilder()
+    kb.button(text=t("btn.profile",lang),callback_data="st:profile")
+    kb.button(text=t("btn.delivery",lang),callback_data="st:delivery")
+    kb.button(text=t("btn.categories",lang),callback_data="st:categories")
+    kb.button(text=t("btn.notifs",lang),callback_data="st:notifs")
+    kb.button(text=t("btn.lang",lang),callback_data="st:lang")
+    kb.button(text=t("btn.reset",lang),callback_data="st:reset:ask")
+    kb.adjust(2,2,2)
+    kb.button(text='⭐️ Премиум', callback_data='st:premium')
+    return kb.as_markup()
+
+def kb_profile(lang:str):
+    kb=InlineKeyboardBuilder()
+    kb.button(text="✍️ "+t("profile.name",lang),callback_data="st:edit:name")
+    kb.button(text="📅 "+t("profile.birth_date",lang),callback_data="st:edit:birth_date")
+    kb.button(text="⌚ "+t("profile.birth_time",lang),callback_data="st:edit:birth_time")
+    kb.button(text="📍 "+t("profile.birth_place",lang),callback_data="st:edit:birth_place")
+    kb.button(text="🌈 "+t("profile.gender",lang),callback_data="st:edit:gender")
+    kb.button(text=t("btn.back",lang),callback_data="st:back")
+    kb.adjust(2,2,2)
+    return kb.as_markup()
+
+def kb_cancel(lang:str):
+    kb=InlineKeyboardBuilder()
+    kb.button(text=t("btn.back",lang),callback_data="st:cancel_edit")
+    kb.button(text='⭐️ Премиум', callback_data='st:premium')
+    kb.adjust(2)
+    return kb.as_markup()
+
+def kb_gender(lang:str):
+    kb=InlineKeyboardBuilder()
+    kb.button(text="♀ "+t("gender.f",lang),callback_data="st:set:gender:f")
+    kb.button(text="♂ "+t("gender.m",lang),callback_data="st:set:gender:m")
+    kb.button(text="🌈 "+t("gender.nb",lang),callback_data="st:set:gender:nb")
+    kb.button(text="🙈 "+t("gender.na",lang),callback_data="st:set:gender:na")
+    kb.adjust(2,2)
+    kb.button(text=t("btn.back",lang),callback_data="st:profile")
+    kb.adjust(1)
+    kb.button(text='⭐️ Премиум', callback_data='st:premium')
+    return kb.as_markup()
+
+@router.message(Command("settings"))
+async def cmd_settings(m:types.Message):
+    s=await _get_store(m.from_user.id)
+    await m.answer(root_text(s),reply_markup=kb_settings_root(_L(s),s))
+
+# ----- управление подсказкой-вопросом -----
+PENDING: dict[int, dict] = {}  # uid -> {"kind":..., "msg_id":..., "chat_id":...}
+
+async def _clear_prompt(bot, uid:int):
+    info=PENDING.pop(uid, None)
+    if info and info.get("msg_id") and info.get("chat_id"):
+        try: await bot.delete_message(info["chat_id"], info["msg_id"])
+        except Exception: pass
+
+@router.callback_query(F.data.in_(["st:back","main:settings","menu:settings"]))
+async def open_root(c:types.CallbackQuery):
+    await _clear_prompt(c.bot, c.from_user.id)
+    s=await _get_store(c.from_user.id)
+    await c.message.edit_text(root_text(s), reply_markup=kb_settings_root(_L(s),s))
+    await c.answer()
+
+@router.callback_query(F.data=="st:profile")
+async def open_profile(c:types.CallbackQuery):
+    await _clear_prompt(c.bot, c.from_user.id)
+    s=await _get_store(c.from_user.id)
+    await c.message.edit_text(t("profile.title",_L(s)), reply_markup=kb_profile(_L(s)))
+    await c.answer()
+
+@router.callback_query(F.data.startswith("st:edit:"))
+async def edit_field(c:types.CallbackQuery):
+    uid=c.from_user.id
+    await _clear_prompt(c.bot, uid)
+    field=c.data.rsplit(":",1)[-1]
+    s=await _get_store(uid); lang=_L(s)
+    ask={
+        "name":"ask.name","birth_date":"ask.birth_date","birth_time":"ask.birth_time",
+        "birth_place":"ask.birth_place","gender":"ask.gender",
+    }[field]
+    if field=="gender":
+        msg=await c.message.answer(t(ask,lang), reply_markup=kb_gender(lang))
+    else:
+        msg=await c.message.answer(t(ask,lang), reply_markup=kb_cancel(lang))
+    PENDING[uid]={"kind":field,"msg_id":msg.message_id,"chat_id":msg.chat.id}
+    await c.answer()
+
+@router.callback_query(F.data=="st:cancel_edit")
+async def cancel_edit(c:types.CallbackQuery):
+    await _clear_prompt(c.bot, c.from_user.id)
+    s=await _get_store(c.from_user.id)
+    await c.message.edit_text(root_text(s), reply_markup=kb_settings_root(_L(s),s))
+    await c.answer()
+
+@router.callback_query(F.data.startswith("st:set:gender:"))
+async def set_gender(c:types.CallbackQuery):
+    code=c.data.rsplit(":",1)[-1]
+    if code not in ("m","f","nb","na"): return
+    await store_update(c.from_user.id, gender=code)
+    await _clear_prompt(c.bot, c.from_user.id)
+    s=await _get_store(c.from_user.id); lang=_L(s)
+    nm = s.get("name") or c.from_user.first_name or ""
+    await c.message.answer(t("ok.gender", lang, name=nm))
+    await c.message.answer(root_text(s), reply_markup=kb_settings_root(lang,s))
+    await c.answer("✅")
+
+@router.message(F.text)
+async def on_text(m:types.Message):
+    info=PENDING.get(m.from_user.id)
+    if not info: return
+    kind=info["kind"]; uid=m.from_user.id
+    s=await _get_store(uid); lang=_L(s)
+    txt=(m.text or "").strip()
+
+    def norm_date(x):
+        import re; x=x.replace("/",".")
+        m=re.fullmatch(r"(\d{2})\.(\d{2})\.(\d{4})", x)
+        if m: d,mo,y=m.groups(); return f"{y}-{mo}-{d}"
+        m=re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", x)
+        if m: y,mo,d=m.groups(); return f"{y}-{mo}-{d}"
+        return None
+
+    if kind=="name":
+        if len(txt)<2: await m.reply(t("err.short",lang)); return
+        await store_update(uid, name=txt)
+        nm=txt
+        await _clear_prompt(m.bot, uid)
+        await m.answer(t("ok.name", lang, v=nm))
+await m.answer(t('profile.title', lang), reply_markup=kb_profile(lang))
+    elif kind=="birth_date":
+        nd=norm_date(txt)
+        if not nd: await m.reply(t("err.date",lang)); return
+        await store_update(uid, birth_date=nd)
+        nm = (await _get_store(uid)).get("name") or m.from_user.first_name or ""
+        await _clear_prompt(m.bot, uid)
+        await m.answer(t("ok.birth_date", lang, name=nm))
+    elif kind=="birth_time":
+        import re
+        if txt.lower() in ("не знаю","don't know","unk","unknown"):
+            val="unknown"
+        else:
+            m_=re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", txt)
+            if not m_: await m.reply(t("err.time_or_unknown",lang)); return
+            val=f"{m_.group(1)}:{m_.group(2)}"
+        await store_update(uid, birth_time=val)
+        nm = (await _get_store(uid)).get("name") or m.from_user.first_name or ""
+        await _clear_prompt(m.bot, uid)
+        await m.answer(t("ok.birth_time", lang, name=nm))
+    elif kind=="birth_place":
+        if len(txt)<2: await m.reply(t("err.short",lang)); return
+        await store_update(uid, birth_place=txt)
+        nm = (await _get_store(uid)).get("name") or m.from_user.first_name or ""
+        await _clear_prompt(m.bot, uid)
+        await m.answer(t("ok.birth_place", lang, name=nm))
+    else:
+        return
+
+    # авто-возврат в Settings
+    s2=await _get_store(uid)
+    await m.answer(root_text(s2), reply_markup=kb_settings_root(_L(s2), s2))
+
+from aiogram import Router, F
+from aiogram.types import CallbackQuery, InlineKeyboardButton, ReplyKeyboardRemove
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+# гарантируем роутер
+try:
+    router
+except NameError:
+    router = Router(name="settings")
+
+def _kb_settings_root(lang: str = "ru"):
+    kb = InlineKeyboardBuilder()
+    # минимум — язык; остальные пункты можно добавить позже
+    kb.button(text="🌐 Язык", callback_data="st:lang")
+    kb.adjust(1)
+    kb.button(text='⭐️ Премиум', callback_data='st:premium')
+    return kb.as_markup()
+
+def _kb_langs():
+    # фиксированный набор языков (как в онбординге)
+    options = [
+        ("🇷🇺 Русский", "ru"),
+        ("🇬🇧 English", "en"),
+        ("🇪🇸 Español", "es"),
+        ("🇩🇪 Deutsch", "de"),
+        ("🇮🇩 Indonesia", "id"),
+        ("🇵🇹 Português", "pt"),
+    ]
+    kb = InlineKeyboardBuilder()
+    for title, code in options:
+        kb.add(InlineKeyboardButton(text=title, callback_data=f"lang:{code}"))
+    kb.adjust(2)
+    # назад
+    kb.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="st:root"))
+    kb.button(text='⭐️ Премиум', callback_data='st:premium')
+    return kb.as_markup()
+
+@router.callback_query(F.data.startswith("st:"))
+async def settings_router(cb: CallbackQuery):
+    data = cb.data
+    try:
+        await cb.answer()  # убрать "часики"
+    except Exception:
+        pass
+
+    # простая маршрутизация подменю
+    action = data.split(":", 1)[1] if ":" in data else "root"
+    if action == "lang":
+        try:
+            await cb.message.edit_text("Выбери язык интерфейса:", reply_markup=_kb_langs())
+        except Exception:
+            # если нельзя отредактировать (старое сообщение), просто отправим новое
+            await cb.message.answer("Выбери язык интерфейса:", reply_markup=_kb_langs())
+    else:
+        # корень настроек
+        try:
+            await cb.message.edit_text("Настройки:", reply_markup=_kb_settings_root())
+        except Exception:
+            await cb.message.answer("Настройки:", reply_markup=_kb_settings_root())
+
+@router.callback_query(F.data.startswith("lang:"))
+async def settings_set_lang(cb: CallbackQuery, state: FSMContext):
+    code = cb.data.split(":", 1)[1].lower()
+    saved = False
+    try:
+        uid = cb.from_user.id
+        await store_update(uid, lang=code)
+        saved = True
+    except Exception as e:
+        print("[settings] store_update(lang) failed:", repr(e))
+
+    try:
+        await cb.answer(("Сохранила язык: " + code) if saved else ("Язык: " + code))
+    except Exception:
+        pass
+
+    try:
+        await cb.message.edit_text("Настройки (язык обновлён):", reply_markup=_kb_settings_root(lang=code))
+    except Exception:
+        await cb.message.answer("Настройки (язык обновлён):", reply_markup=_kb_settings_root(lang=code))
+
+    try:
+        from app import onboarding as _ob
+        if hasattr(_ob, 'after_lang_selected'):
+            await _ob.after_lang_selected(cb, state)
+        elif hasattr(_ob, 'cmd_start'):
+            await _ob.cmd_start(cb.message, state)
+    except Exception as e:
+        print('[settings] onboarding handoff failed:', repr(e))

@@ -1,0 +1,1087 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+from aiogram import Router
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, 
+InlineKeyboardButton
+
+router = Router(name="settings")
+
+async def cmd_settings(cq: CallbackQuery):
+    """
+    Временная заглушка настроек — чтобы бот не падал.
+    Потом вернём полноценный экран.
+    """
+    text = (
+        "⚙️ <b>Настройки</b>\n\n"
+        "Этот экран временно упрощён.\n"
+        "Мы обновляем дизайн и логику.\n\n"
+        "Нажмите «Назад», чтобы вернуться в меню."
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ Назад", 
+callback_data="main:menu")]
+    ])
+    await cq.message.edit_text(text, reply_markup=kb, 
+disable_web_page_preview=True)
+    await cq.answer()
+
+"""
+Professional Settings Module for Telegram Bot
+"""
+from __future__ import annotations
+import asyncio
+import inspect
+import re
+from typing import Any, Dict, Optional
+from datetime import datetime
+
+from aiogram import Router, F, types
+from aiogram.filters import Command
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+try:
+    from app.i18n import t as _t, cat_title
+except Exception:
+    def _t(key: str, lang: str = "en", **kw) -> str:
+        TRANSLATIONS = {
+            "ru": {
+                "settings.title": "⚙️ <b>Настройки</b>",
+                                "profile.title": "🧑 <b>Профиль</b>",
+                "profile.subtitle": "Ваши астрологические данные",
+                "delivery.title": "📬 <b>Доставка гороскопа</b>",
+                "delivery.subtitle": "Настройте время и частоту получения прогнозов",
+                "notifs.title": "🔔 <b>Уведомления</b>",
+                "notifs.subtitle": "Управляйте типами уведомлений",
+                "lang.title": "🌍 <b>Язык интерфейса</b>",
+                "lang.subtitle": "Выберите предпочитаемый язык",
+                "profile.name": "Имя",
+                "profile.birth_date": "Дата рождения",
+                "profile.birth_time": "Время рождения",
+                "profile.birth_place": "Место рождения",
+                "profile.gender": "Пол",
+                "profile.not_set": "не указано",
+                "delivery.time": "Время доставки",
+                "delivery.freq": "Частота",
+                "delivery.tz": "Часовой пояс",
+                "ask.name": "✍️ <b>Введите ваше имя</b>\n\n<i>Используется для персонализации прогнозов (2-40 символов)</i>",
+                "ask.birth_date": "📅 <b>Введите дату рождения</b>\n\n<i>Формат: ДД.ММ.ГГГГ или ГГГГ-ММ-ДД\nПример: 15.03.1990 или 1990-03-15</i>",
+                "ask.birth_time": "⌚ <b>Введите время рождения</b>\n\n<i>Формат: ЧЧ:ММ (24-часовой)\nПример: 14:30\n\nЕсли не знаете точное время, напишите: «не знаю»</i>",
+                "ask.birth_place": "📍 <b>Введите место рождения</b>\n\n<i>Город и страна на любом языке\nПример: Москва, Россия</i>",
+                "ask.time_custom": "⌚ <b>Введите желаемое время</b>\n\n<i>Формат: ЧЧ:ММ (24-часовой)\nПример: 09:00</i>",
+                "ask.gender": "🎭 <b>Выберите пол</b>\n\n<i>Используется для точности астрологических расчётов</i>",
+                "ask.lang": "🌐 <b>Выберите язык</b>\n\n<i>Все сообщения бота будут на выбранном языке</i>",
+                "ok.name": "✅ Имя обновлено: <b>{v}</b>",
+                "ok.birth_date": "✅ Дата рождения сохранена: <b>{v}</b>",
+                "ok.birth_time": "✅ Время рождения сохранено: <b>{v}</b>",
+                "ok.birth_place": "✅ Место рождения сохранено: <b>{v}</b>",
+                "ok.gender": "✅ Пол установлен: <b>{v}</b>",
+                "ok.time": "✅ Время доставки: <b>{v}</b>",
+                "ok.freq": "✅ Частота обновлена: <b>{v}</b>",
+                "ok.lang": "✅ Язык изменён: <b>{v}</b>",
+                "ok.tz": "✅ Часовой пояс: <b>{v}</b>",
+                "ok.notif_on": "✅ Уведомления включены",
+                "ok.notif_off": "🔕 Уведомления отключены",
+                "err.short": "⚠️ Слишком короткое значение. Попробуйте снова.",
+                "err.date": "⚠️ Неверный формат даты.\nИспользуйте: ДД.ММ.ГГГГ или ГГГГ-ММ-ДД",
+                "err.time_or_unknown": "⚠️ Неверный формат.\nИспользуйте: ЧЧ:ММ (например, 14:30) или напишите «не знаю»",
+                "err.time": "⚠️ Неверный формат времени.\nИспользуйте: ЧЧ:ММ (например, 09:00)",
+                "btn.profile": "🧑 Профиль",
+                "btn.delivery": "📬 Доставка",
+                "btn.notifs": "🔔 Уведомления",
+                "btn.lang": "🌍 Язык",
+                "btn.back": "◀️ Назад",
+                "Главное меню": "🏠 Главное меню",
+                "btn.custom": "⚙️ Другое время",
+                "freq.daily": "Ежедневно",
+                "freq.events": "Важные события",
+                "gender.f": "Женский",
+                "gender.m": "Мужской",
+                "gender.nb": "Небинарный",
+                "gender.na": "Не указывать",
+            "topic.love": "Любовь",
+            "topic.career": "Карьера",
+            "topic.daily": "Совет дня",
+            "topic.events": "События",
+            },
+            "en": {
+                "settings.title": "⚙️ <b>Settings</b>",
+                                "profile.title": "🧑 <b>Profile</b>",
+                "profile.subtitle": "Your astrological data",
+                "delivery.title": "📬 <b>Horoscope Delivery</b>",
+                "delivery.subtitle": "Configure delivery time and frequency",
+                "notifs.title": "🔔 <b>Notifications</b>",
+                "notifs.subtitle": "Manage notification types",
+                "lang.title": "🌍 <b>Interface Language</b>",
+                "lang.subtitle": "Choose your preferred language",
+                "profile.name": "Name",
+                "profile.birth_date": "Birth Date",
+                "profile.birth_time": "Birth Time",
+                "profile.birth_place": "Birth Place",
+                "profile.gender": "Gender",
+                "profile.not_set": "not set",
+                "delivery.time": "Delivery Time",
+                "delivery.freq": "Frequency",
+                "delivery.tz": "Time Zone",
+                "ask.name": "✍️ <b>Enter your name</b>\n\n<i>Used for personalized predictions (2-40 characters)</i>",
+                "ask.birth_date": "📅 <b>Enter birth date</b>\n\n<i>Format: DD.MM.YYYY or YYYY-MM-DD\nExample: 15.03.1990 or 1990-03-15</i>",
+                "ask.birth_time": "⌚ <b>Enter birth time</b>\n\n<i>Format: HH:MM (24-hour)\nExample: 14:30\n\nIf you don't know exact time, type: unknown</i>",
+                "ask.birth_place": "📍 <b>Enter birth place</b>\n\n<i>City and country in any language\nExample: New York, USA</i>",
+                "ask.time_custom": "⌚ <b>Enter desired time</b>\n\n<i>Format: HH:MM (24-hour)\nExample: 09:00</i>",
+                "ask.gender": "🎭 <b>Choose gender</b>\n\n<i>Used for accurate astrological calculations</i>",
+                "ask.lang": "🌐 <b>Choose language</b>\n\n<i>All bot messages will be in selected language</i>",
+                "ok.name": "✅ Name updated: <b>{v}</b>",
+                "ok.birth_date": "✅ Birth date saved: <b>{v}</b>",
+                "ok.birth_time": "✅ Birth time saved: <b>{v}</b>",
+                "ok.birth_place": "✅ Birth place saved: <b>{v}</b>",
+                "ok.gender": "✅ Gender set: <b>{v}</b>",
+                "ok.time": "✅ Delivery time: <b>{v}</b>",
+                "ok.freq": "✅ Frequency updated: <b>{v}</b>",
+                "ok.lang": "✅ Language changed: <b>{v}</b>",
+                "ok.tz": "✅ Time zone: <b>{v}</b>",
+                "ok.notif_on": "✅ Notifications enabled",
+                "ok.notif_off": "🔕 Notifications disabled",
+                "err.short": "⚠️ Value too short. Please try again.",
+                "err.date": "⚠️ Invalid date format.\nUse: DD.MM.YYYY or YYYY-MM-DD",
+                "err.time_or_unknown": "⚠️ Invalid format.\nUse: HH:MM (e.g., 14:30) or type unknown",
+                "err.time": "⚠️ Invalid time format.\nUse: HH:MM (e.g., 09:00)",
+                "btn.profile": "🧑 Profile",
+                "btn.delivery": "📬 Delivery",
+                "btn.notifs": "🔔 Notifications",
+                "btn.lang": "🌍 Language",
+                "btn.back": "◀️ Back",
+                "Главное меню": "🏠 Main menu",
+                "btn.custom": "⚙️ Custom Time",
+                "freq.daily": "Daily",
+                "freq.events": "Important Events",
+                "gender.f": "Female",
+                "gender.m": "Male",
+                "gender.nb": "Non-binary",
+                "gender.na": "Prefer not to say",
+            "topic.love": "Love",
+            "topic.career": "Career",
+            "topic.daily": "Daily",
+            "topic.events": "Events",
+        base = TRANSLATIONS.get(lang[:2], TRANSLATIONS["en"])
+        return base.get(key, key).format(**kw)
+
+    def cat_title(key: str, lang: str = "en") -> str:
+        return key.replace("_", " ").title()
+
+
+__store = None
+__legacy = None
+
+try:
+    from app.services.settings_store import store as __store
+except Exception:
+    pass
+
+try:
+    from app.store import store as __legacy
+except Exception:
+    pass
+
+_MEMORY_STORE: Dict[int, Dict[str, Any]] = {}
+
+
+async def _maybe_await(obj: Any) -> Any:
+    return await obj if inspect.isawaitable(obj) else obj
+
+
+async def store_get(uid: int) -> Dict[str, Any]:
+    for candidate in (__store, __legacy):
+        if candidate and hasattr(candidate, "get_or_create"):
+            try:
+                return await _maybe_await(candidate.get_or_create(uid))
+            except Exception:
+                continue
+    if uid not in _MEMORY_STORE:
+        _MEMORY_STORE[uid] = {
+            "lang": "en", "name": None, "birth_date": None, "birth_time": None,
+            "birth_place": None, "gender": None, "delivery_time": "09:00",
+            "delivery_freq": "daily", "tz": "UTC", "notify_daily": True, "notify_events": True,
+    return _MEMORY_STORE[uid]
+
+
+async def store_update(uid: int, **fields) -> None:
+    for candidate in (__store, __legacy):
+        if candidate and hasattr(candidate, "update"):
+            try:
+                await _maybe_await(candidate.update(uid=uid, **fields))
+                return
+            except Exception:
+                continue
+    _MEMORY_STORE.setdefault(uid, {}).update(fields)
+
+
+class Validator:
+    @staticmethod
+    def name(text: str) -> Optional[str]:
+        text = text.strip()
+        return text if 2 <= len(text) <= 40 else None
+    
+    @staticmethod
+    def date(text: str) -> Optional[str]:
+        text = text.strip().replace("/", ".")
+        if m := re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", text):
+            day, month, year = m.groups()
+            try:
+                datetime(int(year), int(month), int(day))
+                return f"{year}-{month.zfill(2)}-{day.zfill(2)}"
+            except ValueError:
+                return None
+        if m := re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text):
+            year, month, day = m.groups()
+            try:
+                datetime(int(year), int(month), int(day))
+                return f"{year}-{month.zfill(2)}-{day.zfill(2)}"
+            except ValueError:
+                return None
+        return None
+    
+    @staticmethod
+    def time(text: str, allow_unknown: bool = False) -> Optional[str]:
+        text = text.strip().lower()
+        if allow_unknown and text in {"не знаю", "dont know", "don't know", "unknown", "unk", "?"}:
+            return "unknown"
+        if m := re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", text):
+            hour, minute = m.groups()
+            return f"{hour.zfill(2)}:{minute}"
+        return None
+    
+    @staticmethod
+    def place(text: str) -> Optional[str]:
+        text = text.strip()
+        return text if len(text) >= 2 else None
+
+
+PENDING_INPUTS: Dict[int, Dict[str, Any]] = {}
+
+
+async def clear_pending_prompt(bot: types.Bot, uid: int) -> None:
+    if info := PENDING_INPUTS.pop(uid, None):
+        try:
+            if info.get("msg_id") and info.get("chat_id"):
+                await bot.delete_message(info["chat_id"], info["msg_id"])
+        except Exception:
+            pass
+
+
+async def show_toast(message: types.Message, text: str, duration: float = 2.5) -> None:
+    try:
+        msg = await message.answer(text, parse_mode="HTML")
+        async def auto_delete():
+            await asyncio.sleep(duration)
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+        asyncio.create_task(auto_delete())
+    except Exception:
+        pass
+
+
+def get_lang(settings: Dict[str, Any]) -> str:
+    return (settings.get("lang") or "en").lower()
+
+
+def format_bool(value: Any) -> str:
+    return "✅" if value else "▫️"
+
+
+def render_settings_overview(settings: Dict[str, Any]) -> str:
+    """Render main settings overview"""
+    lang = get_lang(settings)
+    is_ru = lang == 'ru'
+    not_set = _t("profile.not_set", lang)
+    
+    # Profile data
+    name = settings.get("name") or not_set
+    birth_date = settings.get("birth_date") or not_set
+    birth_time = settings.get("birth_time") or not_set
+    birth_place = settings.get("birth_place") or not_set
+    gender = settings.get("gender") or not_set
+    
+    # Delivery settings with display
+    delivery_time = settings.get("delivery_time", "09:00")
+    current_tz = settings.get("tz", "UTC")
+    
+    # Время с эмоджи
+    time_map = {"07:30": "🌅 07:30", "09:00": "☀️ 09:00", "12:00": "🌤 12:00", "21:00": "🌙 21:00"}
+    time_display = time_map.get(delivery_time, f"⏱️ {delivery_time}")
+    
+    # Часовой пояс с эмоджи
+    tz_map = {
+        "UTC": "🌐 UTC (GMT+0)", "Europe/Moscow": "🇷🇺 Moscow (GMT+3)",
+        "Europe/London": "🇬🇧 London (GMT+0)", "Europe/Paris": "🇫🇷 Paris (GMT+1)",
+        "America/New_York": "🗽 New York (GMT-5)", "Asia/Tokyo": "🇯🇵 Tokyo (GMT+9)"
+    tz_display = tz_map.get(current_tz, f"🌍 {current_tz}")
+    
+    # Темы с эмоджи
+    topics = settings.get("topics", ["love", "career", "daily", "events"])
+    topics_map = {
+        "love": "💕 " + ("Любовь" if is_ru else "Love"),
+        "career": "💼 " + ("Карьера" if is_ru else "Career"),
+        "daily": "🌟 " + ("Совет дня" if is_ru else "Daily advice"),
+        "events": "🌙 " + ("Астро-события" if is_ru else "Astro events")
+    topics_display = ", ".join([topics_map.get(t, t) for t in topics])
+    
+    # Notifications
+    notify_daily = format_bool(settings.get("notify_daily"))
+    notify_events = format_bool(settings.get("notify_events"))
+    
+    return (
+        f"⚙️ <b>{'Настройки' if is_ru else 'Settings'}</b>\n\n"
+        f"🧑 <b>{'Профиль' if is_ru else 'Profile'}</b>\n"
+        f"• {_t('profile.name', lang)}: <code>{name}</code>\n"
+        f"• {_t('profile.birth_date', lang)}: <code>{birth_date}</code>\n"
+        f"• {_t('profile.birth_time', lang)}: <code>{birth_time}</code>\n"
+        f"• {_t('profile.birth_place', lang)}: <code>{birth_place}</code>\n"
+        f"• {_t('profile.gender', lang)}: <code>{gender}</code>\n\n"
+        f"📬 <b>{'Доставка гороскопа' if is_ru else 'Horoscope delivery'}</b>\n"
+        f"• {'Время' if is_ru else 'Time'}: {time_display}\n"
+        f"• {'Часовой пояс' if is_ru else 'Time zone'}: {tz_display}\n"
+        f"• {'Темы' if is_ru else 'Topics'}: {topics_display}\n\n"
+        f"🔔 <b>{'Уведомления' if is_ru else 'Notifications'}</b>\n"
+        f"• {_t('freq.daily', lang)}: {notify_daily}\n"
+        f"• {_t('freq.events', lang)}: {notify_events}"
+    )
+
+        f"• {_t('profile.birth_place', lang)}: <code>{birth_place}</code>\n"
+        f"• {_t('profile.gender', lang)}: <code>{gender}</code>\n\n"
+        f"📬 <b>{'Доставка гороскопа' if is_ru else 'Horoscope delivery'}</b>\n"
+        f"• {'Время' if is_ru else 'Time'}: {time_display}\n"
+        f"• {'Часовой пояс' if is_ru else 'Time zone'}: {tz_display}\n"
+        f"• {'Темы' if is_ru else 'Topics'}: {topics_str}\n\n"
+        f"🔔 <b>{'Уведомления' if is_ru else 'Notifications'}</b>\n"
+        f"• {_t('freq.daily', lang)}: {notify_daily}\n"
+        f"• {_t('freq.events', lang)}: {notify_events}"
+    )
+
+
+def kb_main_menu(lang: str) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=f"{_t('btn.profile', lang)}", callback_data="st:profile")
+    kb.button(text=f"{_t('btn.delivery', lang)}", callback_data="st:delivery")
+    kb.button(text=f"{_t('btn.notifs', lang)}", callback_data="st:notifs")
+    kb.button(text=f"{_t('btn.lang', lang)}", callback_data="st:lang")
+    kb.button(text=("🏠 Главное меню" if lang == "ru" else "🏠 Main menu"), callback_data="main:today")
+    kb.adjust(2, 2, 1)
+    return kb.as_markup()
+
+
+def kb_main_menu(lang: str) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=f"{_t('btn.profile', lang)}", callback_data="st:profile")
+    kb.button(text=f"{_t('btn.delivery', lang)}", callback_data="st:delivery")
+    kb.button(text=f"{_t('btn.notifs', lang)}", callback_data="st:notifs")
+    kb.button(text=f"{_t('btn.lang', lang)}", callback_data="st:lang")
+    kb.button(text=("🏠 Главное меню" if lang == "ru" else "🏠 Main menu"), callback_data="main:today")
+    kb.adjust(2, 2, 1)
+    return kb.as_markup()
+
+
+    kb.button(text=f"{_t('btn.delivery', lang)}", callback_data="st:delivery")
+    kb.button(text=f"{_t('btn.notifs', lang)}", callback_data="st:notifs")
+    kb.button(text=f"{_t('btn.lang', lang)}", callback_data="st:lang")
+    kb.button(text=("🏠 Главное меню" if lang == "ru" else "🏠 Main menu"), callback_data="main:today")
+    kb.adjust(2, 2, 1)
+    return kb.as_markup()
+
+
+def kb_profile_menu(lang: str) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=f"✍️ {_t('profile.name', lang)}", callback_data="st:edit:name")
+    kb.button(text=f"📅 {_t('profile.birth_date', lang)}", callback_data="st:edit:birth_date")
+    kb.button(text=f"⌚ {_t('profile.birth_time', lang)}", callback_data="st:edit:birth_time")
+    kb.button(text=f"📍 {_t('profile.birth_place', lang)}", callback_data="st:edit:birth_place")
+    kb.button(text=f"🎭 {_t('profile.gender', lang)}", callback_data="st:edit:gender")
+    kb.button(text=_t('btn.back', lang), callback_data="st:back")
+    kb.adjust(2, 2, 1, 1)
+    return kb.as_markup()
+
+
+def kb_gender_select(lang: str) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text=f"👩 {_t('gender.f', lang)}", callback_data="st:set:gender:f")
+    kb.button(text=f"👨 {_t('gender.m', lang)}", callback_data="st:set:gender:m")
+    kb.button(text=f"🧑 {_t('gender.nb', lang)}", callback_data="st:set:gender:nb")
+    kb.button(text=f"🙈 {_t('gender.na', lang)}", callback_data="st:set:gender:na")
+    kb.button(text=_t('btn.back', lang), callback_data="st:profile")
+    kb.adjust(2, 2, 1)
+    return kb.as_markup()
+
+
+def kb_language_select(lang: str) -> types.InlineKeyboardMarkup:
+    languages = [
+        ("🇬🇧 English", "en"), ("🇷🇺 Русский", "ru"), ("🇪🇸 Español", "es"),
+        ("🇩🇪 Deutsch", "de"), ("🇵🇹 Português", "pt"), ("🇮🇩 Indonesia", "id"),
+    ]
+    kb = InlineKeyboardBuilder()
+    for title, code in languages:
+        kb.button(text=title, callback_data=f"st:set:lang:{code}")
+    kb.button(text=_t('btn.back', lang), callback_data="st:back")
+    kb.adjust(2, 2, 2, 1)
+    return kb.as_markup()
+
+
+def kb_delivery_menu(lang: str, settings: Dict[str, Any]) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    quick_times = ["07:00", "08:00", "09:00", "10:00", "12:00", "18:00", "21:00"]
+    # Current time for comparison: '{}'
+    for time in quick_times:
+        kb.button(text=f"⏰ {time}", callback_data=f"st:set:time:{time}")
+    kb.adjust(4, 3)
+    kb.button(text=_t('btn.custom', lang), callback_data="st:ask:time_custom")
+    kb.adjust(1)
+    freq = settings.get("delivery_freq", "daily")
+    kb.button(text=f"{'✅' if freq == 'daily' else '▫️'} {_t('freq.daily', lang)}", callback_data="st:set:freq:daily")
+    kb.button(text=f"{'✅' if freq == 'events' else '▫️'} {_t('freq.events', lang)}", callback_data="st:set:freq:events")
+    kb.adjust(2)
+    timezones = ["UTC", "Europe/London", "Europe/Madrid", "Europe/Moscow", "Europe/Kyiv", "Asia/Dubai", "Asia/Almaty", "America/New_York"]
+    for tz in timezones:
+        kb.button(text=f"🕰 {tz}", callback_data=f"st:set:tz:{tz}")
+    kb.adjust(2, 2, 2, 2)
+    kb.button(text=_t('btn.back', lang), callback_data="st:back")
+    return kb.as_markup()
+
+
+def kb_notifications_menu(lang: str, settings: Dict[str, Any]) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    daily_status = format_bool(settings.get("notify_daily"))
+    events_status = format_bool(settings.get("notify_events"))
+    kb.button(text=f"{daily_status} {_t('freq.daily', lang)}", callback_data="st:toggle:daily")
+    kb.button(text=f"{events_status} {_t('freq.events', lang)}", callback_data="st:toggle:events")
+    kb.button(text=_t('btn.back', lang), callback_data="st:back")
+    kb.adjust(2, 1)
+    return kb.as_markup()
+
+
+router = Router(name="settings_professional")
+
+
+@router.message(Command("settings"))
+async def cmd_settings(message: types.Message):
+    settings = await store_get(message.from_user.id)
+    await message.answer(render_settings_overview(settings), reply_markup=kb_main_menu(get_lang(settings)), parse_mode="HTML")
+
+
+@router.callback_query(F.data == "main:settings")
+async def nav_open_settings(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    try:
+        await callback.message.edit_text(render_settings_overview(settings), reply_markup=kb_main_menu(lang), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(render_settings_overview(settings), reply_markup=kb_main_menu(lang), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data == "st:back")
+async def nav_back_to_main(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    try:
+        await callback.message.edit_text(render_settings_overview(settings), reply_markup=kb_main_menu(lang), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(render_settings_overview(settings), reply_markup=kb_main_menu(lang), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data == "st:profile")
+async def section_profile(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    text = f"{_t('profile.title', lang)}\n\nВыберите поле для редактирования:"
+    try:
+        await callback.message.edit_text(text, reply_markup=kb_profile_menu(lang), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb_profile_menu(lang), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("st:edit:"))
+async def edit_profile_field(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    field = callback.data.split(":")[-1]
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    if field == "gender":
+        try:
+            await callback.message.edit_text(_t("ask.gender", lang), reply_markup=kb_gender_select(lang), parse_mode="HTML")
+        except Exception:
+            await callback.message.answer(_t("ask.gender", lang), reply_markup=kb_gender_select(lang), parse_mode="HTML")
+        await callback.answer()
+        return
+    
+    prompt_keys = {"name": "ask.name", "birth_date": "ask.birth_date", "birth_time": "ask.birth_time", "birth_place": "ask.birth_place"}
+    prompt = _t(prompt_keys.get(field, "ask.name"), lang)
+    
+    try:
+        msg = await callback.message.edit_text(prompt, parse_mode="HTML")
+        msg_id, chat_id = msg.message_id, msg.chat.id
+    except Exception:
+        msg = await callback.message.answer(prompt, parse_mode="HTML")
+        msg_id, chat_id = msg.message_id, msg.chat.id
+    
+    PENDING_INPUTS[uid] = {"field": field, "msg_id": msg_id, "chat_id": chat_id}
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("st:set:gender:"))
+async def set_gender(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    code = callback.data.split(":")[-1]
+    gender_map = {"f": ("👩", "gender.f"), "m": ("👨", "gender.m"), "nb": ("🧑", "gender.nb"), "na": ("🙈", "gender.na")}
+    if code not in gender_map:
+        await callback.answer("❌")
+        return
+    emoji, trans_key = gender_map[code]
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    await store_update(uid, gender=emoji)
+    # Toast removed)
+    settings = await store_get(uid)
+    try:
+        await callback.message.edit_text(render_settings_overview(settings), reply_markup=kb_main_menu(lang), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(render_settings_overview(settings), reply_markup=kb_main_menu(lang), parse_mode="HTML")
+    await callback.answer()
+
+
+
+@router.callback_query(F.data == "st:delivery")
+async def section_delivery(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    current_time = settings.get("delivery_time", "09:00")
+    current_tz = settings.get("tz", "UTC")
+    
+    # Получаем темы
+    topics = settings.get("topics", ["love", "career", "daily", "events"])
+    topics_ru = {"love": "Любовь", "career": "Карьера", "daily": "Совет дня", "events": "Астро-события"}
+    topics_en = {"love": "Love", "career": "Career", "daily": "Daily", "events": "Events"}
+    topics_dict = topics_ru if lang == 'ru' else topics_en
+    topics_str = ", ".join([topics_dict.get(t, t) for t in topics])
+    
+    # Эмоджи для часовых поясов
+    tz_emoji_map = {
+        "Pacific/Midway": "🏝", "Pacific/Honolulu": "🌺", "America/Anchorage": "🐻",
+        "America/Los_Angeles": "🌉", "America/Denver": "🏔", "America/Chicago": "🌽",
+        "America/New_York": "🗽", "America/Caracas": "🇻🇪", "America/Sao_Paulo": "🇧🇷",
+        "Atlantic/South_Georgia": "🐧", "Atlantic/Azores": "🇵🇹", "UTC": "🌐",
+        "Europe/London": "🇬🇧", "Europe/Paris": "🇫🇷", "Europe/Athens": "🇬🇷",
+        "Europe/Moscow": "🇷🇺", "Asia/Dubai": "🇦🇪", "Asia/Karachi": "🇵🇰",
+        "Asia/Dhaka": "🇧🇩", "Asia/Bangkok": "🇹🇭", "Asia/Shanghai": "🇨🇳",
+        "Asia/Tokyo": "🇯🇵", "Australia/Sydney": "🦘", "Pacific/Noumea": "🏝",
+        "Pacific/Auckland": "🥝"
+    tz_emoji = tz_emoji_map.get(current_tz, "🌍")
+    
+    text = (
+        f"📬 <b>{'Доставка гороскопа' if lang == 'ru' else 'Horoscope delivery'}</b>\n\n"
+        f"{'Пусть Вселенная стучится мягко и в удобный момент. Выбери время и темы — твои персональные космо-уведомления по расписанию 🌙' if lang == 'ru' else 'Let the Universe knock gently at a convenient moment. Choose time and topics — your personal cosmic notifications on schedule 🌙'}\n\n"
+        f"⏱️ <b>{'Время уведомлений:' if lang == 'ru' else 'Notification time:'}</b> <code>{current_time}</code>\n"
+        f"{tz_emoji} <b>{'Часовой пояс:' if lang == 'ru' else 'Time zone:'}</b> <code>{current_tz}</code>\n"
+        f"🪐 <b>{'Темы:' if lang == 'ru' else 'Topics:'}</b> <code>{topics_str}</code>"
+    )
+    try:
+        await callback.message.edit_text(text, reply_markup=kb_delivery_menu_v2(lang, settings), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb_delivery_menu_v2(lang, settings), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("st:set:time:"))
+async def set_delivery_time(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    # Правильно извлекаем время (например, "st:set:time:09:00" -> "09:00")
+    time = ":".join(callback.data.split(":")[3:])
+    
+    # Сохраняем
+    await store_update(uid, delivery_time=time)
+    
+    # Получаем настройки
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    # Обновляем клавиатуру с галочкой
+    try:
+        new_markup = kb_time_select(lang, time)
+        await callback.message.edit_reply_markup(reply_markup=new_markup)
+    except Exception as e:
+        print(f"ERROR updating time keyboard: {e}")
+    
+    await callback.answer()
+
+
+@router.callback_query(F.data == "st:ask:time_custom")
+async def ask_custom_time(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    text = ("⌨️ <b>Введите своё время</b>\n\nФормат: <code>ЧЧ:ММ</code>\nПример: <code>14:30</code> или <code>09:00</code>" if lang == "ru" else "⌨️ <b>Enter your time</b>\n\nFormat: <code>HH:MM</code>\nExample: <code>14:30</code> or <code>09:00</code>")
+
+    try:
+        msg = await callback.message.edit_text(text, parse_mode="HTML")
+        msg_id, chat_id = msg.message_id, msg.chat.id
+    except Exception:
+        msg = await callback.message.answer(text, parse_mode="HTML")
+        msg_id, chat_id = msg.message_id, msg.chat.id
+    
+    PENDING_INPUTS[uid] = {"field": "delivery_time", "msg_id": msg_id, "chat_id": chat_id}
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("st:set:freq:"))
+async def set_frequency(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    freq = callback.data.split(":")[-1]
+    await store_update(uid, delivery_freq=freq)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    try:
+        await callback.message.edit_reply_markup(
+            reply_markup=kb_delivery_menu_v2(lang, settings)
+        )
+    except Exception:
+        pass
+    
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("st:set:tz:"))
+async def set_timezone(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    tz = callback.data.replace("st:set:tz:", "")
+    
+    await store_update(uid, tz=tz)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    # Обновляем только клавиатуру с галочкой
+    try:
+        await callback.message.edit_reply_markup(
+            reply_markup=kb_timezone_select(lang, tz)
+        )
+    except Exception:
+        pass
+    
+    await callback.answer()
+
+
+@router.callback_query(F.data == "st:notifs")
+async def section_notifications(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    text = f"{_t('notifs.title', lang)}"
+    try:
+        await callback.message.edit_text(text, reply_markup=kb_notifications_menu_v2(lang, settings), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb_notifications_menu_v2(lang, settings), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.in_({"st:toggle:daily", "st:toggle:events"}))
+async def toggle_notification(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    notif_type = "notify_daily" if callback.data.endswith("daily") else "notify_events"
+    settings = await store_get(uid)
+    current_value = settings.get(notif_type, False)
+    new_value = not current_value
+    await store_update(uid, **{notif_type: new_value})
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    try:
+        await callback.message.edit_reply_markup(
+            reply_markup=kb_notifications_menu_v2(lang, settings)
+        )
+    except Exception:
+        pass
+    
+    await callback.answer()
+
+
+@router.callback_query(F.data == "st:lang")
+async def section_language(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    await clear_pending_prompt(callback.bot, uid)
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    text = f"{_t('lang.title', lang)}"
+    try:
+        await callback.message.edit_text(text, reply_markup=kb_language_select(lang), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb_language_select(lang), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("st:set:lang:"))
+async def set_language(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    lang_code = callback.data.split(":")[-1].lower()
+    await store_update(uid, lang=lang_code)
+    settings = await store_get(uid)
+    # Toast removed)
+    try:
+        await callback.message.edit_text(render_settings_overview(settings), reply_markup=kb_main_menu(lang_code), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(render_settings_overview(settings), reply_markup=kb_main_menu(lang_code), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.message(F.text)
+async def handle_text_input(message: types.Message):
+    uid = message.from_user.id
+    if uid not in PENDING_INPUTS:
+        return
+    pending = PENDING_INPUTS[uid]
+    field = pending.get("field")
+    text = (message.text or "").strip()
+    if text.startswith("/"):
+        return
+    
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    validation_result = None
+    error_key = None
+    success_key = None
+    
+    if field == "name":
+        validation_result = Validator.name(text)
+        error_key = "err.short"
+        success_key = "ok.name"
+    elif field == "birth_date":
+        validation_result = Validator.date(text)
+        error_key = "err.date"
+        success_key = "ok.birth_date"
+    elif field == "birth_time":
+        validation_result = Validator.time(text, allow_unknown=True)
+        error_key = "err.time_or_unknown"
+        success_key = "ok.birth_time"
+    elif field == "birth_place":
+        validation_result = Validator.place(text)
+        error_key = "err.short"
+        success_key = "ok.birth_place"
+    elif field == "delivery_time":
+        validation_result = Validator.time(text, allow_unknown=False)
+        error_key = "err.time"
+        success_key = "ok.time"
+    
+    if validation_result is None:
+        await message.reply(_t(error_key, lang), parse_mode="HTML")
+        return
+    
+    await store_update(uid, **{field: validation_result})
+    await show_toast(message, _t(success_key, lang, v=validation_result))
+    await clear_pending_prompt(message.bot, uid)
+    settings = await store_get(uid)
+    
+    try:
+        await message.bot.edit_message_text(
+            render_settings_overview(settings),
+            chat_id=pending["chat_id"],
+            message_id=pending["msg_id"],
+            reply_markup=kb_main_menu(lang),
+            parse_mode="HTML"
+        )
+    except Exception:
+        await message.answer(render_settings_overview(settings), reply_markup=kb_main_menu(lang), parse_mode="HTML")
+
+
+# УЛУЧШЕННЫЕ КЛАВИАТУРЫ V2
+def kb_delivery_menu_v2(lang: str, settings: Dict[str, Any]) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    is_ru = lang == 'ru'
+    
+    # 4 основные кнопки
+    kb.button(
+        text="⏱️ " + ("Время уведомлений" if is_ru else "Notification time"),
+        callback_data="st:delivery:time"
+    )
+    kb.button(
+        text="🪐 " + ("Темы" if is_ru else "Topics"),
+        callback_data="st:delivery:topics"
+    )
+    kb.button(
+        text="🌍 " + ("Часовой пояс" if is_ru else "Time zone"),
+        callback_data="st:delivery:tz"
+    )
+    kb.button(
+        text="◀️ " + ("Назад" if is_ru else "Back"),
+        callback_data="st:back"
+    )
+    kb.adjust(2, 2)
+    
+    return kb.as_markup()
+
+def kb_time_select(lang: str, current: str = "09:00") -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    is_ru = lang == 'ru'
+    
+    # 4 популярных времени с выделением текущего
+    times = [
+        ("07:30", "🌅 07:30"),
+        ("09:00", "☀️ 09:00"),
+        ("12:00", "🌤 12:00"),
+        ("21:00", "🌙 21:00"),
+    ]
+    
+    for time_val, time_label in times:
+        # Выделяем выбранное
+        if str(time_val) == str(current):
+            text = f"✅ {time_label}"
+        else:
+            text = time_label
+        kb.button(text=text, callback_data=f"st:set:time:{time_val}")
+    kb.adjust(2, 2)
+    
+    # Своё время
+    kb.button(
+        text="⌨️ " + ("Ввести своё время" if is_ru else "Enter custom time"),
+        callback_data="st:ask:time_custom"
+    )
+    kb.adjust(1)
+    
+    kb.button(text="◀️ " + ("Назад" if is_ru else "Back"), callback_data="st:delivery")
+    return kb.as_markup()
+
+def kb_timezone_select(lang: str, current: str = "UTC") -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    is_ru = lang == 'ru'
+    
+    # 24 часовых пояса по порядку от -12 до +12
+    timezones = [
+        ("Pacific/Midway", "🏝 Midway (GMT-11)"),
+        ("Pacific/Honolulu", "🌺 Honolulu (GMT-10)"),
+        ("America/Anchorage", "🐻 Anchorage (GMT-9)"),
+        ("America/Los_Angeles", "🌉 Los Angeles (GMT-8)"),
+        ("America/Denver", "🏔 Denver (GMT-7)"),
+        ("America/Chicago", "🌽 Chicago (GMT-6)"),
+        ("America/New_York", "🗽 New York (GMT-5)"),
+        ("America/Caracas", "🇻🇪 Caracas (GMT-4)"),
+        ("America/Sao_Paulo", "🇧🇷 São Paulo (GMT-3)"),
+        ("Atlantic/South_Georgia", "🐧 South Georgia (GMT-2)"),
+        ("Atlantic/Azores", "🇵🇹 Azores (GMT-1)"),
+        ("UTC", "🌐 UTC (GMT+0)"),
+        ("Europe/London", "🇬🇧 London (GMT+0)"),
+        ("Europe/Paris", "🇫🇷 Paris (GMT+1)"),
+        ("Europe/Athens", "🇬🇷 Athens (GMT+2)"),
+        ("Europe/Moscow", "🇷🇺 Moscow (GMT+3)"),
+        ("Asia/Dubai", "🇦🇪 Dubai (GMT+4)"),
+        ("Asia/Karachi", "🇵🇰 Karachi (GMT+5)"),
+        ("Asia/Dhaka", "🇧🇩 Dhaka (GMT+6)"),
+        ("Asia/Bangkok", "🇹🇭 Bangkok (GMT+7)"),
+        ("Asia/Shanghai", "🇨🇳 Shanghai (GMT+8)"),
+        ("Asia/Tokyo", "🇯🇵 Tokyo (GMT+9)"),
+        ("Australia/Sydney", "🦘 Sydney (GMT+10)"),
+        ("Pacific/Noumea", "🏝 Noumea (GMT+11)"),
+        ("Pacific/Auckland", "🥝 Auckland (GMT+12)"),
+    ]
+    
+    for tz_id, tz_label in timezones:
+        # Выделяем текущий
+        if tz_id == current:
+            text = f"✅ {tz_label}"
+        else:
+            text = tz_label
+        kb.button(text=text, callback_data=f"st:set:tz:{tz_id}")
+    
+    kb.adjust(2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1)  # 12 рядов по 2 кнопки + широкая кнопка назад
+    
+    kb.button(text="◀️ " + ("Назад" if is_ru else "Back"), callback_data="st:delivery")
+    return kb.as_markup()
+
+def kb_notifications_menu_v2(lang: str, settings: Dict[str, Any]) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    is_ru = lang == 'ru'
+    
+    kb.button(text="🔔 " + ("Выберите типы уведомлений" if is_ru else "Select notification types"), callback_data="st:noop")
+    kb.adjust(1)
+    
+    daily_status = format_bool(settings.get("notify_daily"))
+    events_status = format_bool(settings.get("notify_events"))
+    lunar_status = format_bool(settings.get("notify_lunar", False))
+    retro_status = format_bool(settings.get("notify_retrograde", False))
+    
+    kb.button(
+        text=f"{daily_status} ☀️ " + ("Ежедневный гороскоп" if is_ru else "Daily horoscope"),
+        callback_data="st:toggle:daily"
+    )
+    kb.button(
+        text=f"{events_status} ⭐ " + ("Важные события" if is_ru else "Important events"),
+        callback_data="st:toggle:events"
+    )
+    kb.button(
+        text=f"{lunar_status} 🌙 " + ("Лунный календарь" if is_ru else "Lunar calendar"),
+        callback_data="st:toggle:lunar"
+    )
+    kb.button(
+        text=f"{retro_status} ☿️ " + ("Меркурий ретро" if is_ru else "Mercury retro"),
+        callback_data="st:toggle:retrograde"
+    )
+    kb.adjust(1, 1, 1, 1)
+    
+    # Тихий режим
+    kb.button(
+        text="🔕 " + ("Тихий режим: 23:00-08:00" if is_ru else "Quiet: 23:00-08:00"),
+        callback_data="st:quiet_mode"
+    )
+    kb.adjust(1)
+    
+    kb.button(text="◀️ " + ("Назад" if is_ru else "Back"), callback_data="st:back")
+    return kb.as_markup()
+
+
+def kb_topics_select(lang: str, settings: Dict[str, Any]) -> types.InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    is_ru = lang == 'ru'
+    
+    # Получаем выбранные темы
+    topics = settings.get("topics", ["love", "career", "daily", "events"])
+    # DEBUG
+    print(f"DEBUG kb_topics_select: current topics = {topics}")
+    
+    # 4 темы
+    topics_list = [
+        ("love", "💕 " + ("Любовь" if is_ru else "Love")),
+        ("career", "💼 " + ("Карьера" if is_ru else "Career")),
+        ("daily", "🌟 " + ("Совет дня" if is_ru else "Daily advice")),
+        ("events", "🌙 " + ("Астро-события" if is_ru else "Astro events")),
+    ]
+    
+    for topic_id, topic_label in topics_list:
+        # Выделяем выбранные
+        if topic_id in topics:
+            text = f"✅ {topic_label}"
+        else:
+            text = f"▫️ {topic_label}"
+        kb.button(text=text, callback_data=f"st:toggle:topic:{topic_id}")
+    kb.adjust(2, 2)  # 4 темы в 2 колонки
+    
+    kb.button(text="◀️ " + ("Назад" if is_ru else "Back"), callback_data="st:delivery")
+    kb.adjust(2, 2, 1)  # 2 ряда по 2 кнопки, потом 1 широкая кнопка
+    return kb.as_markup()
+
+@router.callback_query(F.data == "st:delivery:time")
+async def show_time_select(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    current_time = settings.get("delivery_time", "09:00")
+    text = ("💫 <b>Выбери своё звездное время</b>\n\nНастрой минуту и час — и Вселенная постучится мягко и вовремя 🚀" if lang == "ru" else "💫 <b>Choose your stellar time</b>\n\nSet the minute and hour — and the Universe will knock gently and on time 🚀")
+
+    try:
+        await callback.message.edit_text(text, reply_markup=kb_time_select(lang, current_time), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb_time_select(lang, current_time), parse_mode="HTML")
+    await callback.answer()
+
+@router.callback_query(F.data == "st:delivery:tz")
+async def show_tz_select(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    current_tz = settings.get("tz", "UTC")
+    text = f"🪐 <b>{'Настрой часовой пояс' if lang == 'ru' else 'Set your time zone'}</b>\n\n{'Синхронизируемся с твоим ритмом Вселенной 🌙' if lang == 'ru' else 'Synchronizing with your Universe rhythm 🌙'}\n\n{'Текущий:' if lang == 'ru' else 'Current:'} <code>{current_tz}</code>"
+    try:
+        await callback.message.edit_text(text, reply_markup=kb_timezone_select(lang, current_tz), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb_timezone_select(lang, current_tz), parse_mode="HTML")
+    await callback.answer()
+
+@router.callback_query(F.data == "st:noop")
+async def noop_handler(callback: types.CallbackQuery):
+    await callback.answer()
+
+@router.callback_query(F.data.in_({"st:toggle:lunar", "st:toggle:retrograde"}))
+async def toggle_new_notifs(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    notif_type = "notify_lunar" if callback.data.endswith("lunar") else "notify_retrograde"
+    settings = await store_get(uid)
+    current_value = settings.get(notif_type, False)
+    new_value = not current_value
+    await store_update(uid, **{notif_type: new_value})
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    try:
+        await callback.message.edit_reply_markup(
+            reply_markup=kb_notifications_menu_v2(lang, settings)
+        )
+    except Exception:
+        pass
+    
+    await callback.answer()
+
+
+
+@router.callback_query(F.data == "st:delivery:topics")
+async def show_topics_select(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    text = ("🪐 <b>Выбери интересующие темы</b>\n\nЯ отфильтрую космический шум 🔭, а ты будешь получать только то, что реально интересно ✨" if lang == 'ru' else "🪐 <b>Select topics of interest</b>\n\nI'll filter out the cosmic noise 🔭, and you'll get only what's really interesting ✨")
+    try:
+        await callback.message.edit_text(text, reply_markup=kb_topics_select(lang, settings), parse_mode="HTML")
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb_topics_select(lang, settings), parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("st:toggle:topic:"))
+async def toggle_topic(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    topic = callback.data.split(":")[-1]
+    settings = await store_get(uid)
+    lang = get_lang(settings)
+    
+    # Получаем текущие темы
+    topics = settings.get("topics", ["love", "career", "daily", "events"])
+    
+    # Переключаем тему
+    if topic in topics:
+        topics.remove(topic)
+    else:
+        topics.append(topic)
+    
+    # Сохраняем
+    await store_update(uid, topics=topics)
+    # Принудительно обновляем memory store
+    if uid in _MEMORY_STORE:
+        _MEMORY_STORE[uid]["topics"] = topics
+    
+    # ВАЖНО: Получаем свежие данные
+    settings = await store_get(uid)
+    
+    # Обновляем клавиатуру с новыми данными
+    try:
+        new_markup = kb_topics_select(lang, settings)
+        await callback.message.edit_reply_markup(reply_markup=new_markup)
+    except Exception:
+        pass
+    
+    await callback.answer()
+
+@router.callback_query(F.data == "st:quiet_mode")
+async def quiet_mode_placeholder(callback: types.CallbackQuery):
+    settings = await store_get(callback.from_user.id)
+    lang = get_lang(settings)
+    await callback.answer("🔜 Скоро!", show_alert=True)

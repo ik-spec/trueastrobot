@@ -1,0 +1,256 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+import re, hashlib
+from datetime import datetime, date, time
+from typing import Optional
+
+from aiogram import Router, F
+from aiogram.types import Message, CallbackQuery
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import StatesGroup, State
+
+from app.services.onboarding import get_user_profile
+from app.astro_calc import BirthData, build_chart
+from app.keyboards import kb_main
+
+router = Router(name="compat")
+
+# --- локальный FSM ---
+class Compat(StatesGroup):
+    P_NAME  = State()
+    P_DATE  = State()
+    P_CITY  = State()
+    P_TIME  = State()
+
+# --- парсинг ввода ---
+_DATE_PATTERNS = ("%d.%m.%Y", "%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y")
+_TIME_RE = re.compile(r"^\d{1,2}:\d{2}$")
+
+def _parse_date(s: str) -> Optional[date]:
+    s = (s or "").strip()
+    for p in _DATE_PATTERNS:
+        try:
+            return datetime.strptime(s, p).date()
+        except Exception:
+            pass
+        except Exception:
+            pass
+    return None
+
+def _parse_time(s: str) -> Optional[time]:
+    s = (s or "").strip()
+    if not _TIME_RE.fullmatch(s):
+        return None
+    hh, mm = map(int, s.split(":"))
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return time(hh, mm)
+    return None
+
+# --- знаки, элементы, эмодзи ---
+ELEMENT = {
+    "aries":"fire","leo":"fire","sagittarius":"fire",
+    "taurus":"earth","virgo":"earth","capricorn":"earth",
+    "gemini":"air","libra":"air","aquarius":"air",
+    "cancer":"water","scorpio":"water","pisces":"water",
+}
+RU_SIGN = {
+    "aries":"Овен","taurus":"Телец","gemini":"Близнецы","cancer":"Рак",
+    "leo":"Лев","virgo":"Дева","libra":"Весы","scorpio":"Скорпион",
+    "sagittarius":"Стрелец","capricorn":"Козерог","aquarius":"Водолей","pisces":"Рыбы",
+}
+EMOJI = {
+    "aries":"♈","taurus":"♉","gemini":"♊","cancer":"♋","leo":"♌","virgo":"♍",
+    "libra":"♎","scorpio":"♏","sagittarius":"♐","capricorn":"♑","aquarius":"♒","pisces":"♓"
+}
+E_RU = {"fire":"Огонь","earth":"Земля","air":"Воздух","water":"Вода"}
+E_EMO = {"fire":"🔥","earth":"🌍","air":"🌬","water":"🌊"}
+
+# --- базовый скор по стихиям (до полной синстрии) ---
+PAIR_BASE = {
+    ("fire","fire"): 74, ("earth","earth"):74, ("air","air"):74, ("water","water"):74,
+    ("fire","air"): 82, ("air","fire"): 82,
+    ("earth","water"):82, ("water","earth"):82,
+    ("fire","water"):62, ("water","fire"):62,
+    ("air","earth"):64, ("earth","air"):64,
+}
+def _score_by_sun(s1: Optional[str], s2: Optional[str]) -> int:
+    if not s1 or not s2:
+        return 65
+    e1, e2 = ELEMENT.get((s1 or "").lower()), ELEMENT.get((s2 or "").lower())
+    base = PAIR_BASE.get((e1, e2), 65)
+    salt = (int(hashlib.md5(f"{s1}|{s2}".encode()).hexdigest(), 16) % 11) - 5  # -5..+5
+    return max(40, min(96, base + salt))
+
+def _elem(sign: Optional[str]) -> Optional[str]:
+    return ELEMENT.get((sign or "").lower())
+
+def _ru(sign: Optional[str]) -> str:
+    return RU_SIGN.get((sign or "").lower(), "—")
+
+def _emo(sign: Optional[str]) -> str:
+    return EMOJI.get((sign or "").lower(), "✨")
+
+# --- описания по стихиям (человечно) ---
+def _element_story(e1: Optional[str], e2: Optional[str]) -> str:
+    if not e1 or not e2:
+        return "Вы по-разному чувствуете мир — и это ресурс. Обозначьте общую цель, и роли распределятся сами."
+    if e1 == e2:
+        return "У вас одинаковый ритм. Понимаете друг друга с полуслова — добавляйте «противовесы», чтобы не зациклиться."
+    pair = {("fire","air"): "союз солнца и ветра — много движения, идей и вдохновения. Договоритесь о скорости и личном пространстве.",
+            ("earth","water"): "сад и источник — тепло, забота, практичность. Следите, чтобы тишина не превращалась в недоговорённость.",
+            ("fire","water"): "пар и искры — чувственно и ярко. Нужны правила безопасности для эмоций, чтобы жар грел, а не обжигал.",
+            ("air","earth"): "план и полёт — идеи приземляются в результат. Не забывайте про чувства, не только про сроки."}
+    return pair.get((e1, e2)) or pair.get((e2, e1)) or "Разные акценты — зато баланс. Общая рамка помогает не терять друг друга."
+
+# --- генерация «живых» абзацев по разделам ---
+def _love_block(u_ru, p_ru):
+    return (f"Когда вы, {u_ru}, хотите огня и ясности, партнёр-{p_ru} чаще ищет свободу и простор для разговора. "
+            f"Сойдётесь там, где есть и страсть, и дружба: короткие свидания без драм, но с вниманием друг к другу.")
+
+def _sex_block(u_ru, p_ru):
+    return (f"В сексе вы про честное желание и игру. {p_ru} привносит идеи и спонтанность, {u_ru} — темперамент и инициативу. "
+            f"Лучше говорить прямыми словами «нравится/хочу/пробуем» — малые шаги дают большой эффект.")
+
+def _family_block(u_ru, p_ru):
+    return (f"В быту помогает простая архитектура: общие ритуалы, прозрачные правила денег и одна «радость недели» для двоих. "
+            f"Решения принимаем вместе: {u_ru} задаёт темп, {p_ru} смотрит шире — получается устойчиво.")
+
+def _friend_block(u_ru, p_ru):
+    return (f"Дружба — ваш запасной аэродром. Раз в неделю — «вечер клуба»: делитесь мыслями без претензий. "
+            f"Когда штормит, на сутки вернитесь в режим друзей — потом легче снова быть парой.")
+
+def _work_block(u_ru, p_ru, e1, e2):
+    base = ("Рабочая схема: идея → короткая проверка → решение → владелец → срок. "
+            "Разделите роли и введите бюджет экспериментов — это экономит силы.")
+    tune = {
+        ("fire","air"): "Идей много — добавьте фильтр из 3 критериев, что берёте в работу: скорость останется, суета уйдёт.",
+        ("earth","water"): "Ставьте реалистичные дедлайны и проверяйте ресурс — тогда планы действительно живут.",
+        ("fire","water"): "Сильные эмоции — договоритесь о правилах спора и стоп-словах, чтобы энергия шла в дело.",
+        ("air","earth"): "Фиксируйте решения письменно и назначайте владельца — так идеи доходят до результата."
+    }
+    t = tune.get((e1, e2)) or tune.get((e2, e1)) or "Главное — ясные роли и еженедельный обзор по плану, а не в длинном чате."
+    return f"{base} {t}"
+
+# --- вход из меню ---
+@router.callback_query(F.data == "main:compat")
+async def on_compat_click(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(Compat.P_NAME)
+    await cb.message.answer("✨ Напишите имя партнёра (как назвать его/её в отчёте).")
+    await cb.answer()
+
+# --- шаги ---
+@router.message(Compat.P_NAME)
+async def step_name(m: Message, state: FSMContext):
+    await state.update_data(p_name=(m.text or "").strip())
+    await state.set_state(Compat.P_DATE)
+    await m.answer("🗓 Дата рождения партнёра (например 14.02.1990 или 1990-02-14).")
+
+@router.message(Compat.P_DATE)
+async def step_date(m: Message, state: FSMContext):
+    d = _parse_date(m.text or "")
+    if not d:
+        return await m.answer("Не распознала дату 😅 Попробуйте ещё раз (14.02.1990 / 1990-02-14).")
+    await state.update_data(p_date=d.strftime("%Y-%m-%d"))
+    await state.set_state(Compat.P_CITY)
+    await m.answer("📍 Город и страна рождения (например «Barcelona, Spain»).")
+
+@router.message(Compat.P_CITY)
+async def step_city(m: Message, state: FSMContext):
+    await state.update_data(p_city=(m.text or "").strip())
+    await state.set_state(Compat.P_TIME)
+    await m.answer("⏰ Время рождения (часы:минуты, 24ч). Если не знаете — напишите «не знаю».")
+
+@router.message(Compat.P_TIME)
+async def step_time(m: Message, state: FSMContext):
+    s = (m.text or "").strip().lower()
+    if s in ("-", "не знаю", "unknown", "no se", "no sé"):
+        t = None
+    else:
+        tt = _parse_time(s)
+        if not tt:
+            return await m.answer("Не распознала время 😅 Введите, например: 08:45 или «не знаю».")
+        t = tt.strftime("%H:%M")
+
+    data = await state.get_data()
+    partner = BirthData(
+        date_iso=data["p_date"],
+        time_hhmm=t or "12:00",
+        city=data["p_city"] or "",
+        lat=None, lon=None, tzname=None
+    )
+
+    prof = await get_user_profile(m.from_user.id)
+    lg = (prof.get('language') or 'ru').lower()
+    # карта пользователя (если есть дата; иначе — знак из профиля)
+    user_chart = None
+    if prof.get("birth_date") or prof.get("bdate") or prof.get("dob"):
+        try:
+            pass
+        except Exception:
+            pass
+            ubd = BirthData(
+                date_iso=(prof.get("birth_date") or prof.get("bdate") or prof.get("dob")),
+                time_hhmm=(prof.get("birth_time") or prof.get("btime") or "12:00"),
+                city=(prof.get("birth_city") or prof.get("city") or ""),
+                lat=prof.get("lat"), lon=prof.get("lon"),
+                tzname=(prof.get("tzname") or prof.get("tz") or prof.get("timezone"))
+            )
+            user_chart = await build_chart(ubd)
+        user_chart = None
+
+        except Exception:
+            pass
+    partner_chart = await build_chart(partner)
+
+    usun = (user_chart.sun_sign if (user_chart and user_chart.sun_sign) else (prof.get("zodiac_sign") or None))
+    psun = (partner_chart.sun_sign if partner_chart else None)
+
+    score = _score_by_sun(usun, psun)
+    e1, e2 = _elem(usun), _elem(psun)
+
+    u_ru, p_ru = _ru(usun), _ru(psun)
+    u_emo, p_emo = _emo(usun), _emo(psun)
+
+    # верхняя часть
+    top = [
+        f"⭐ Совместимы на {score}%.",
+        f"{u_emo} {u_ru} × {p_emo} {p_ru}.",
+        "",
+        f"✨ Стихии: {E_EMO.get(e1,'')} {E_RU.get(e1,'?')} + {E_EMO.get(e2,'')} {E_RU.get(e2,'?')}.",
+        _element_story(e1, e2),
+    ]
+
+    # разделы (человечно, от второго лица)
+    love = _love_block(u_ru, p_ru)
+    sex  = _sex_block(u_ru, p_ru)
+    fam  = _family_block(u_ru, p_ru)
+    frnd = _friend_block(u_ru, p_ru)
+    work = _work_block(u_ru, p_ru, e1, e2)
+
+    # точность
+    confidence = "ℹ️ Время рождения партнёра неизвестно — точность ниже." if (t is None) else ""
+
+    lines = []
+    lines += top
+    lines += ["", "❤️ Любовь", love]
+    lines += ["", "💋 Секс", sex]
+    lines += ["", "🏠 Семья и брак", fam]
+    lines += ["", "🤝 Дружба", frnd]
+    lines += ["", "💼 Работа и бизнес", work]
+    if confidence:
+        lines += ["", confidence]
+
+    await m.answer("\n".join(lines))
+    
+    
+
+    await m.answer(" ", reply_markup=kb_main(lg))
+try:
+    pass
+except Exception:
+    pass
+        await m.answer(" ", reply_markup=kb_main(lg))
+    pass
+await state.clear()
+except Exception:
+    pass
