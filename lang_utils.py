@@ -1,4 +1,5 @@
 import aiosqlite
+import os
 from pathlib import Path
 
 SUPPORTED = {"en","ru","de","es","pt","id"}
@@ -7,7 +8,8 @@ def _norm(code: str|None) -> str:
     c = (code or "").split("-")[0].lower()
     return c if c in SUPPORTED else "en"
 
-DB_PATH = Path(__file__).resolve().parents[1] / "astrobot.db"
+_DEFAULT_DB_PATH = Path(__file__).resolve().parent / "astrobot.db"
+DB_PATH = Path(os.getenv("DB_PATH", str(_DEFAULT_DB_PATH)))
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS user_settings(
