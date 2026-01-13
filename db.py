@@ -1,8 +1,10 @@
+import os
 import aiosqlite
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
-DB_PATH = Path(__file__).resolve().parent.parent / "astrobot.db"
+_DEFAULT_DB_PATH = Path(__file__).resolve().parent / "astrobot.db"
+DB_PATH = Path(os.getenv("DB_PATH", str(_DEFAULT_DB_PATH)))
 
 DDL = """
 CREATE TABLE IF NOT EXISTS users (
